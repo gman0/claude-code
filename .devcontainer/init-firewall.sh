@@ -108,6 +108,22 @@ iptables -P INPUT DROP
 iptables -P FORWARD DROP
 iptables -P OUTPUT DROP
 
+# This script only builds IPv4 rules (ipset hash:net, A records), so IPv6 would
+# otherwise stay wide open and bypass the allowlist. Lock IPv6 down completely.
+if command -v ip6tables >/dev/null 2>&1; then
+    ip6tables -F
+    ip6tables -X
+    ip6tables -A INPUT -i lo -j ACCEPT
+    ip6tables -A OUTPUT -o lo -j ACCEPT
+    ip6tables -P INPUT DROP
+    ip6tables -P FORWARD DROP
+    ip6tables -P OUTPUT DROP
+    # Fast failure so curl falls back to IPv4 instead of waiting on a timeout
+    ip6tables -A OUTPUT -j REJECT --reject-with icmp6-adm-prohibited
+else
+    echo "WARNING: ip6tables not found; IPv6 traffic is NOT filtered"
+fi
+
 # First allow established connections for already approved traffic
 iptables -A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
 iptables -A OUTPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
@@ -120,8 +136,8 @@ iptables -A OUTPUT -j REJECT --reject-with icmp-admin-prohibited
 
 echo "Firewall configuration complete"
 echo "Verifying firewall rules..."
-if curl --connect-timeout 5 https://example.com >/dev/null 2>&1; then
-    echo "ERROR: Firewall verification failed - was able to reach https://example.com"
+if example_ip=$(curl --connect-timeout 5 -s -o /dev/null -w '%{remote_ip}' https://example.com); then
+    echo "ERROR: Firewall verification failed - was able to reach https://example.com (connected to ${example_ip:-unknown})"
     exit 1
 else
     echo "Firewall verification passed - unable to reach https://example.com as expected"
